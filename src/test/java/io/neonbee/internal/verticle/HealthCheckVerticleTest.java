@@ -31,6 +31,8 @@ import io.vertx.junit5.VertxTestContext;
 
 @Isolated("Some of the methods in this test class run clustered and use the FakeClusterManager for it. The FakeClusterManager uses a static state and can therefore not be run with other clustered tests.")
 class HealthCheckVerticleTest extends DataVerticleTestBase {
+    private static final String FAILING_CHECK_ID = "failing-check";
+
     @Override
     protected void adaptOptions(TestInfo testInfo, NeonBeeOptions.Mutable options) {
         String testName = testInfo.getTestMethod().get().getName();
@@ -84,15 +86,22 @@ class HealthCheckVerticleTest extends DataVerticleTestBase {
                 ReflectionHelper.getValueOfPrivateField(getNeonBee().getHealthCheckRegistry(), "checks");
         HealthCheck failingCheck = mock(HealthCheck.class);
         when(failingCheck.result()).thenReturn(Future.failedFuture(new IllegalStateException("check failed")));
-        checks.put("failing-check", failingCheck);
+        checks.put(FAILING_CHECK_ID, failingCheck);
 
         DataRequest req = new DataRequest(HealthCheckVerticle.QUALIFIED_NAME, new DataQuery());
         Future<JsonArray> response = requestData(req);
 
         assertData(response, resp -> {
             assertThat(resp).isNotEmpty();
-            assertThat(resp.getJsonObject(0).containsKey("id")).isTrue();
-        }, testContext).onComplete(testContext.succeedingThenComplete());
+            for (int i = 0; i < resp.size(); i++) {
+                JsonObject check = resp.getJsonObject(i);
+                assertThat(check.getString("id")).isNotEqualTo(FAILING_CHECK_ID);
+                assertThat(check.containsKey("status")).isTrue();
+                assertThat(check.containsKey("outcome")).isFalse();
+            }
+        }, testContext)
+                .onComplete(ar -> checks.remove(FAILING_CHECK_ID))
+                .onComplete(testContext.succeedingThenComplete());
     }
 
     @Test
